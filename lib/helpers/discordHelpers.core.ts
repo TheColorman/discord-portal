@@ -1086,35 +1086,38 @@ export default class DiscordHelpersCore extends DatabaseHelpersCore {
     let newOptions = await (async () => {
       if (!options.content) return options;
 
-      const mentionFinder = /@\S+/gm;
+      const mentionFinder = /(?<!\S)@\S+/g;
       const mentions = [...options.content.matchAll(mentionFinder)];
 
       if (mentions.length == 0) {
         return options; // We don't have any other features right now so this is fine
       }
 
+      const replacements = new Map<string, string>();
       const promises = mentions.map(async (mention) => {
         const match = mention[0].slice(1);
-        const [username, discriminator] = match.split("#");
+        const [username] = match.split("#");
+        if (!username || match === "everyone" || match === "here") return;
 
         const members = await targetChannel.guild.members.fetch({
           query: username,
         });
-        const member = members.find((m) =>
-          m.user.username === username && discriminator
-            ? m.user.discriminator === discriminator
-            : true,
-        );
-        if (!member) return;
-
-        // Replace mention with user id
-        options.content = options.content!.replace(
-          `@${match}`,
-          `<@${member.id}>`,
-        );
+        const member = members.find(({ user }) => {
+          const tag =
+            user.discriminator === "0"
+              ? user.username
+              : `${user.username}#${user.discriminator}`;
+          return tag === match;
+        });
+        if (member) replacements.set(mention[0], `<@${member.id}>`);
       });
 
       await Promise.all(promises);
+      // Replace whole matches only, regardless of lookup order.
+      options.content = options.content.replace(
+        mentionFinder,
+        (mention) => replacements.get(mention) ?? mention,
+      );
       return options;
     })();
 
